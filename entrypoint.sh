@@ -129,11 +129,14 @@ finish() {
   fi
   echo ">> ${action} du pod ${RUNPOD_POD_ID}"
   if ! python - "$action" <<'PY'
-import os, sys, urllib.error, urllib.request
+import json, os, sys, urllib.error, urllib.request
 action, pod = sys.argv[1], os.environ["RUNPOD_POD_ID"]
-url = f"https://rest.runpod.io/v1/pods/{pod}" + ("/stop" if action == "stop" else "")
-req = urllib.request.Request(url, method="POST" if action == "stop" else "DELETE", headers={
+# API REST v2 : POST /v2/pods/{id}/action, {"action": "stop" | "terminate"}.
+req = urllib.request.Request(
+    f"https://api.runpod.io/v2/pods/{pod}/action", method="POST",
+    data=json.dumps({"action": action}).encode(), headers={
     "Authorization": f"Bearer {os.environ['RUNPOD_API_KEY']}",
+    "Content-Type": "application/json",
     # Cloudflare (devant l'API RunPod) rejette le User-Agent par défaut de urllib.
     "User-Agent": "runpod-comfy-sync"})
 try:

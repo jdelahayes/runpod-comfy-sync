@@ -35,17 +35,34 @@ tient avec 5 Go de marge, puis copie une seule fois sur le volume ; sinon par `m
 
 ```bash
 cd deploy
-cp env.example .env   # puis RUNPOD_API_KEY, VOLUME_ID, COMFY_PROFILES
+cp env.example .env   # puis RUNPOD_API_KEY, SYNC_VOLUME_ID, COMFY_PROFILES
 ./sync-volume.py
+./sync-volume.py --dry-run                         # requête affichée, pod non créé
 ./sync-volume.py "minimax-h3-all[int8]"            # autres profils que COMFY_PROFILES
 ./sync-volume.py --env ../../runpod-comfy-blackwell/deploy/.env   # même .env que le pod GPU
 ```
 
+Les scripts appellent directement l'API REST v2 de RunPod (`api.runpod.io/v2`), sans
+`runpodctl`. Le volume (`SYNC_VOLUME_ID`, sinon `VOLUME_ID`) peut être un volume global ou un
+network volume ; un ID inconnu affiche la liste des volumes du compte. Pod CPU : `SYNC_CPU_FLAVOR`
+(`cpu3c`) × `SYNC_VCPU` (8) ; le disque du conteneur est limité par vCPU (10 Go par vCPU en
+`cpu3`), d'où 8 vCPU pour 80 Go.
+
 Les tokens viennent des secrets RunPod `hf_token`, `civitai_token` et `gdrive_zip_password`
 (ceux de runpod-comfy-blackwell, créés par son `deploy/10-create-or-update-secrets.py`).
 
-Depuis la console RunPod : *Deploy* → *CPU*, image `ghcr.io/jdelahayes/runpod-comfy-sync:latest`,
-le volume global monté sur `/runpod-volume`, et les variables ci-dessous.
+### Template RunPod
+
+```bash
+./create-or-update-template.py            # ou --env ../../runpod-comfy-blackwell/deploy/.env
+```
+
+Crée le template `comfy-volume-sync` (`SYNC_TEMPLATE_NAME`), ou le met à jour : image, disque de
+80 Go, SSH et les variables du fichier d'environnement (tokens par les secrets RunPod). Un
+template ne monte pas de volume global : il se choisit au déploiement (`sync-volume.py` le monte
+sur `/runpod-volume`). Son ID est enregistré (`SYNC_TEMPLATE_ID`) ; `sync-volume.py`
+crée ensuite ses pods depuis lui. Depuis la console RunPod : *Deploy* → *CPU*, ce template, le
+volume global, et `COMFY_PROFILES` à ajuster dans les variables.
 
 **Ne lance pas la synchro pendant qu'un pod ComfyUI synchronise le même volume** : deux `sync`
 simultanés téléchargeraient les mêmes fichiers.
