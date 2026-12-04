@@ -15,7 +15,7 @@ pod GPU runpod-comfy-blackwell ──(démarrage : sync)──► dépendances P
 ## Ce que fait le pod
 
 1. Clone [comfyui-profiles](https://github.com/jdelahayes/comfyui-profiles) (`COMFYUI_PROFILES_REF`,
-   défaut : dernier tag, **v0.15.6 minimum**) sur le disque du conteneur.
+   défaut : dernier tag, **v0.15.6 minimum**, v0.15.7 conseillée) sur le disque du conteneur.
 2. Récupère le modèle de profils (`COMFY_PROFILES_URL`), comme le pod ComfyUI ; le fichier édité
    dans le panneau Profils (`user/__comfy_profiles/profiles.json` sur le volume) reste prioritaire.
 3. Lance `comfy_profiles.py sync` avec les **mêmes chemins** que le pod ComfyUI
@@ -79,6 +79,7 @@ simultanés téléchargeraient les mêmes fichiers.
 | `ON_SUCCESS` | fin réussie : `terminate` (supprimé), `stop` (arrêté), `idle` (laissé allumé) | `terminate` |
 | `ON_FAILURE` | fin en échec (même valeurs) | `stop` |
 | `HF_HUB_DISABLE_XET` | `1` : Hugging Face en HTTP, sans Xet | — |
+| `HF_XET_HIGH_PERFORMANCE` | `1` : mode haute performance de Xet, gourmand en RAM (sauf réglage enregistré dans le panneau Profils, qui prime) | `0` |
 | `PUBLIC_KEY` | clé SSH (injectée par RunPod) | — |
 
 `stop` et `terminate` passent par l'API RunPod avec `RUNPOD_API_KEY` et `RUNPOD_POD_ID`, injectés

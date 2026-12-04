@@ -44,6 +44,11 @@ link_volume_dirs() {
   # Téléchargements Hugging Face sur le disque du conteneur : écrits une seule fois sur le volume.
   # Un fichier trop gros pour ce disque (CONTAINER_DISK_GB) passe par models/.staging.
   export COMFY_PROFILES_HF_STAGING="${COMFY_PROFILES_HF_STAGING:-/workspace/.hf-staging}"
+  # Mode haute performance de Xet coupé par défaut : avec plusieurs téléchargements à la fois, il
+  # dépasse la RAM d'un petit pod CPU (2 Go par vCPU en cpu3c) et le système tue les
+  # téléchargements (code -9). Un réglage enregistré depuis le panneau Profils prime sur cette
+  # variable ; comfyui-profiles >= 0.15.7 relance alors sans ce mode un téléchargement tué.
+  export HF_XET_HIGH_PERFORMANCE="${HF_XET_HIGH_PERFORMANCE:-0}"
 }
 
 # --- comfyui-profiles, cloné sur le disque du conteneur (pas sur le volume : ni git ni chmod à
@@ -104,7 +109,7 @@ persist_env() {
   for var in HF_TOKEN CIVITAI_TOKEN GDRIVE_ZIP_PASSWORD COMFY_HOME MODELS_VOLUME_DIR \
              COMFY_PROFILES COMFY_PROFILES_CONFIG COMFY_PROFILES_SEED COMFY_PROFILES_URL \
              COMFY_PROFILES_NODES_STORE COMFY_PROFILES_HF_STAGING COMFY_PROFILES_SKIP_DEPS \
-             HF_HUB_DISABLE_XET; do
+             HF_HUB_DISABLE_XET HF_XET_HIGH_PERFORMANCE; do
     if [[ -n "${!var:-}" ]]; then
       sed -i "/^${var}=/d" /etc/environment
       echo "${var}=${!var}" >> /etc/environment
