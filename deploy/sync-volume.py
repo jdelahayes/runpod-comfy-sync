@@ -8,7 +8,8 @@ Usage :
 Sans profil en argument : COMFY_PROFILES du fichier d'environnement. --env : un autre fichier
 que deploy/.env, par exemple celui de runpod-comfy-blackwell (mêmes noms de variables).
 Volume : SYNC_VOLUME_ID, sinon VOLUME_ID (volume global ou network volume), sinon le seul
-volume du compte. Bibliothèque standard uniquement (API REST v2 de RunPod).
+volume du compte. Datacenters : SYNC_DATA_CENTER_IDS (conseillé : le débit vers Hugging Face
+en dépend). Bibliothèque standard uniquement (API REST v2 de RunPod).
 """
 import argparse
 import json
@@ -49,7 +50,8 @@ def main():
     template_id = env.get("SYNC_TEMPLATE_ID")
 
     print(f">> Pod CPU de synchronisation : {profiles}" + (f" ({sync_args})" if sync_args else ""))
-    print(f"   {machine} ; volume {volume_label}" + (f" ; template {template_id}" if template_id else ""))
+    print(f"   {machine} ; volume {volume_label}" + (f" ; template {template_id}" if template_id else "")
+          + f" ; datacenter : {', '.join(body.get('dataCenterIds', [])) or 'au choix de RunPod (SYNC_DATA_CENTER_IDS)'}")
     if args.dry_run:
         print(json.dumps({**body, "env": {k: v for k, v in variables.items()}}, ensure_ascii=False, indent=1))
         return

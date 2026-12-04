@@ -282,6 +282,22 @@ def create_pod(env, variables, flavor, vcpus, disk, mounts):
     else:
         body.update(image=env.get("SYNC_IMAGE", DEFAULT_IMAGE), ports=["22/tcp"],
                     startSsh=True, startJupyter=False)
-    if env.get("DATA_CENTER_ID"):
-        body["dataCenterIds"] = [env.get("DATA_CENTER_ID")]
+    centers = data_center_ids(env)
+    if centers:
+        body["dataCenterIds"] = centers
     return body
+
+
+def data_center_ids(env):
+    """SYNC_DATA_CENTER_IDS (séparés par des virgules) : datacenters où placer le pod. Un volume
+    global n'en impose aucun, et RunPod peut choisir un datacenter mal relié à Hugging Face
+    (EU-CZ-1 : quelques Mo/s, contre plusieurs centaines à US-NE-1). Vérifiés dans le catalogue."""
+    wanted = [d.strip() for d in env.get("SYNC_DATA_CENTER_IDS").split(",") if d.strip()]
+    if not wanted:
+        return []
+    known = {d["id"] for d in (api(env, "GET", "/catalog/datacenters") or {}).get("dataCenters") or []}
+    unknown = [d for d in wanted if d not in known]
+    if unknown:
+        sys.exit(f"!! SYNC_DATA_CENTER_IDS : {', '.join(unknown)} inconnu(s). Datacenters : "
+                 f"{', '.join(sorted(known))}")
+    return wanted

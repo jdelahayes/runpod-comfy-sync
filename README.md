@@ -50,6 +50,11 @@ network volume ; un ID inconnu affiche la liste des volumes du compte. Pod CPU :
 (`cpu3c`) × `SYNC_VCPU` (8) ; le disque du conteneur est limité par vCPU (10 Go par vCPU en
 `cpu3`), d'où 8 vCPU pour 80 Go.
 
+**Datacenter** : `SYNC_DATA_CENTER_IDS` (ex. `US-NE-1`, ou `US-NE-1,US-KS-2`) limite le placement
+du pod à ces datacenters. Un volume global n'en impose aucun, et le débit vers Hugging Face en
+dépend énormément : plusieurs centaines de Mo/s à US-NE-1, quelques Mo/s à EU-CZ-1 (où Xet se
+bloquait). Vide : au choix de RunPod.
+
 Les tokens viennent des secrets RunPod `hf_token`, `civitai_token` et `gdrive_zip_password`
 (ceux de runpod-comfy-blackwell, créés par son `deploy/10-create-or-update-secrets.py`).
 
