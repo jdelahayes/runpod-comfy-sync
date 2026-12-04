@@ -17,24 +17,6 @@ import sys
 import lib
 
 
-def check_disk(env, flavor, vcpus, disk):
-    """Le disque du conteneur d'un pod CPU est limité par vCPU (catalogue RunPod)."""
-    cpus = (lib.api(env, "GET", "/catalog/cpus") or {}).get("cpus") or []
-    spec = next((c for c in cpus if c.get("id") == flavor), None)
-    if not spec:
-        sys.exit(f"!! Type de CPU inconnu : {flavor} (possibles : {', '.join(c['id'] for c in cpus)})")
-    if vcpus & (vcpus - 1) or not spec["vcpu"]["min"] <= vcpus <= spec["vcpu"]["max"]:
-        sys.exit(f"!! {flavor} : {vcpus} vCPU impossible (puissance de 2 entre "
-                 f"{spec['vcpu']['min']} et {spec['vcpu']['max']})")
-    limit = spec.get("maxContainerDiskGbPerVcpu", 0) * vcpus
-    if limit and disk > limit:
-        sys.exit(f"!! {flavor} × {vcpus} vCPU : disque limité à {limit} Go ({disk} demandés). "
-                 f"Augmente SYNC_VCPU ou baisse SYNC_CONTAINER_DISK_GB (les fichiers Hugging Face "
-                 f"trop gros passent alors par le volume).")
-    price = spec.get("price", {}).get("securePerVcpu")
-    return f"{flavor} × {vcpus} vCPU, {disk} Go" + (f", ~{price * vcpus:.2f} $/h" if price else "")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("profiles", nargs="?", help="défaut : COMFY_PROFILES du fichier d'environnement")
@@ -44,6 +26,8 @@ def main():
     parser.add_argument("--follow", action="store_true",
                         help="affiche ensuite les logs du pod en direct, jusqu'à sa fin (comme follow-sync.py)")
     parser.add_argument("--dry-run", action="store_true", help="affiche la requête sans créer le pod")
+    parser.add_argument("--force", action="store_true",
+                        help="crée le pod même si un autre pod de synchronisation tourne déjà")
     args = parser.parse_args()
 
     env = lib.setup(args.env)
@@ -55,26 +39,14 @@ def main():
     flavor = env.get("SYNC_CPU_FLAVOR", "cpu3c")
     vcpus = int(env.get("SYNC_VCPU", "8"))
     disk = int(env.get("SYNC_CONTAINER_DISK_GB", "80"))
-    machine = check_disk(env, flavor, vcpus, disk)
+    machine = lib.check_machine(env, flavor, vcpus, disk)
+    if not args.dry_run:
+        lib.check_no_running_pod(env, args.force)
 
     sync_args = " ".join(filter(None, [env.get("SYNC_ARGS"), "--update" if args.update else ""]))
     variables = {k: v for k, v in lib.pod_env(env, profiles, sync_args).items() if v}
-    body = {
-        "name": env.get("SYNC_POD_NAME", "comfy-volume-sync"),
-        "cpu": {"id": flavor, "vcpuCount": vcpus},
-        "disk": disk,
-        "mounts": mounts,
-        "env": variables,
-    }
-    # Avec un template (create-or-update-template.py) : l'image et les ports viennent de lui.
+    body = lib.create_pod(env, variables, flavor, vcpus, disk, mounts)
     template_id = env.get("SYNC_TEMPLATE_ID")
-    if template_id:
-        body["templateId"] = template_id
-    else:
-        body.update(image=env.get("SYNC_IMAGE", lib.DEFAULT_IMAGE), ports=["22/tcp"],
-                    startSsh=True, startJupyter=False)
-    if env.get("DATA_CENTER_ID"):
-        body["dataCenterIds"] = [env.get("DATA_CENTER_ID")]
 
     print(f">> Pod CPU de synchronisation : {profiles}" + (f" ({sync_args})" if sync_args else ""))
     print(f"   {machine} ; volume {volume_label}" + (f" ; template {template_id}" if template_id else ""))

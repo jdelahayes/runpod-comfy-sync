@@ -158,6 +158,9 @@ def find_pod(env, pod_id=None):
     return max(pods, key=lambda p: p.get("createdAt") or "", default=None)
 
 
+STATUS_EVERY = 15
+
+
 def follow(env, pod_id):
     """Affiche en direct les logs du conteneur du pod (API v2, Server-Sent Events) jusqu'à sa fin :
     supprimé (synchro réussie, ON_SUCCESS=terminate) ou arrêté. Reprend après une coupure sans
@@ -165,6 +168,11 @@ def follow(env, pod_id):
     tty = sys.stdout.isatty()
     last_id = None
     outcome = None
+
+    def ended():
+        pod = find_pod(env, pod_id)
+        return pod is None or pod.get("status") in ("EXITED", "TERMINATED", "ERROR")
+
     print(f">> Suivi des logs du pod {pod_id} (Ctrl+C : arrête le suivi, pas le pod)", flush=True)
     try:
         while True:
@@ -182,9 +190,16 @@ def follow(env, pod_id):
             query = "" if last_id else "&tail=5000"
             req = urllib.request.Request(f"{API}/pods/{pod_id}/logs?source=container{query}",
                                          headers=headers)
+            # Le flux reste ouvert (keep-alive) même après la suppression du pod : délai de
+            # lecture court, et état du pod revérifié toutes les STATUS_EVERY secondes.
+            checked = time.monotonic()
             try:
-                with urllib.request.urlopen(req, timeout=120) as resp:
+                with urllib.request.urlopen(req, timeout=20) as resp:
                     for raw in resp:
+                        if time.monotonic() - checked > STATUS_EVERY:
+                            checked = time.monotonic()
+                            if ended():
+                                break
                         line = raw.decode(errors="replace").rstrip("\n")
                         if line.startswith("id:"):
                             last_id = line[3:].strip()
@@ -199,9 +214,9 @@ def follow(env, pod_id):
                                 text = [p for p in text.split("\r") if p.strip()][-1:] or [""]
                                 text = text[0]
                             print(text, flush=True)
-                            if ">> Volume à jour" in text:
+                            if text.startswith((">> Volume à jour", ">> Commande terminée")):
                                 outcome = "success"
-                            elif "!! Synchronisation incomplète" in text:
+                            elif text.startswith(("!! Synchronisation incomplète", "!! Échec de la commande")):
                                 outcome = "failure"
                             if "laissé allumé" in text:  # ON_*=idle, ou arrêt impossible
                                 raise StopIteration
@@ -216,9 +231,57 @@ def follow(env, pod_id):
         return None
     pod = find_pod(env, pod_id)
     if pod is None:
-        print(f">> Pod {pod_id} supprimé" + (" : synchro réussie." if outcome != "failure" else "."))
+        print(f">> Pod {pod_id} supprimé" + (" : terminé sans erreur." if outcome == "success" else "."))
     else:
         print(f">> Pod {pod_id} : {pod.get('status')}"
-              + (" (synchro incomplète, journal sur le volume : /runpod-volume/logs/)"
-                 if outcome == "failure" else ""))
+              + (" (en échec, journal sur le volume : /runpod-volume/logs/)" if outcome == "failure" else ""))
     return outcome
+
+
+def check_machine(env, flavor, vcpus, disk):
+    """Le disque du conteneur d'un pod CPU est limité par vCPU (catalogue RunPod). Retourne une
+    description de la machine, prix compris."""
+    cpus = (api(env, "GET", "/catalog/cpus") or {}).get("cpus") or []
+    spec = next((c for c in cpus if c.get("id") == flavor), None)
+    if not spec:
+        sys.exit(f"!! Type de CPU inconnu : {flavor} (possibles : {', '.join(c['id'] for c in cpus)})")
+    if vcpus & (vcpus - 1) or not spec["vcpu"]["min"] <= vcpus <= spec["vcpu"]["max"]:
+        sys.exit(f"!! {flavor} : {vcpus} vCPU impossible (puissance de 2 entre "
+                 f"{spec['vcpu']['min']} et {spec['vcpu']['max']})")
+    limit = spec.get("maxContainerDiskGbPerVcpu", 0) * vcpus
+    if limit and disk > limit:
+        sys.exit(f"!! {flavor} × {vcpus} vCPU : disque limité à {limit} Go ({disk} demandés). "
+                 f"Augmente SYNC_VCPU ou baisse SYNC_CONTAINER_DISK_GB (les fichiers Hugging Face "
+                 f"trop gros passent alors par le volume).")
+    price = spec.get("price", {}).get("securePerVcpu")
+    return f"{flavor} × {vcpus} vCPU, {disk} Go" + (f", ~{price * vcpus:.2f} $/h" if price else "")
+
+
+def check_no_running_pod(env, force=False):
+    """Deux pods sur le même volume écriraient tous deux le manifeste de comfyui-profiles : le
+    dernier écrit efface les changements de l'autre. Refuse, sauf force."""
+    pod = find_pod(env)
+    if pod and pod.get("status") not in ("EXITED", "TERMINATED") and not force:
+        sys.exit(f"!! Le pod {pod['id']} ({pod.get('name')}, {pod.get('status')}) travaille déjà sur le "
+                 f"volume : attends sa fin (./follow-sync.py {pod['id']}), ou --force.")
+
+
+def create_pod(env, variables, flavor, vcpus, disk, mounts):
+    """Corps de la création d'un pod CPU de synchronisation (POST /v2/pods)."""
+    body = {
+        "name": env.get("SYNC_POD_NAME", "comfy-volume-sync"),
+        "cpu": {"id": flavor, "vcpuCount": vcpus},
+        "disk": disk,
+        "mounts": mounts,
+        "env": variables,
+    }
+    # Avec un template (create-or-update-template.py) : l'image et les ports viennent de lui.
+    template_id = env.get("SYNC_TEMPLATE_ID")
+    if template_id:
+        body["templateId"] = template_id
+    else:
+        body.update(image=env.get("SYNC_IMAGE", DEFAULT_IMAGE), ports=["22/tcp"],
+                    startSsh=True, startJupyter=False)
+    if env.get("DATA_CENTER_ID"):
+        body["dataCenterIds"] = [env.get("DATA_CENTER_ID")]
+    return body

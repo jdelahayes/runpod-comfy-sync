@@ -65,7 +65,7 @@ install_profiles_plugin() {
     return 1
   fi
   rm -rf "$PLUGIN_DIR"
-  if ! timeout 120 git clone -q --depth 1 --branch "$ref" "$repo" "$PLUGIN_DIR"; then
+  if ! timeout 120 git -c advice.detachedHead=false clone -q --depth 1 --branch "$ref" "$repo" "$PLUGIN_DIR"; then
     echo "!! Échec du clone de comfyui-profiles (${ref})."
     return 1
   fi
@@ -170,7 +170,18 @@ if [[ ! -d "$MOUNT_POINT" ]]; then
   echo "!! Aucun volume monté sur ${MOUNT_POINT} : rien à remplir."
   finish "$ON_FAILURE"
 fi
-if [[ -z "${COMFY_PROFILES:-}" ]]; then
+# PROFILES_COMMAND : une autre commande de comfy_profiles.py que sync, sur le volume, ex. "list",
+# "show minimax-h3-all", "uninstall krea2-turbo --dry-run", "orphans" (deploy/profiles.py). Lu
+# avec read : ni expansion ni glob (les crochets des variantes restent tels quels).
+command=()
+if [[ -n "${PROFILES_COMMAND:-}" ]]; then
+  read -r -a command <<< "$PROFILES_COMMAND"
+  case "${command[0]}" in
+    list|show|uninstall|orphans|where) ;;
+    *) echo "!! PROFILES_COMMAND : ${command[0]} non prise en charge (list, show, uninstall, orphans, where)."
+       finish "$ON_FAILURE" ;;
+  esac
+elif [[ -z "${COMFY_PROFILES:-}" ]]; then
   echo "!! COMFY_PROFILES vide : aucun profil à installer."
   finish "$ON_FAILURE"
 fi
@@ -181,6 +192,17 @@ fetch_profiles_seed
 persist_env
 
 mkdir -p "${MOUNT_POINT}/logs"
+if [[ "${#command[@]}" -gt 0 ]]; then
+  log="${MOUNT_POINT}/logs/${command[0]}-$(date -u +%Y%m%d-%H%M%S).log"
+  echo ">> comfy_profiles.py ${PROFILES_COMMAND} (journal : ${log})"
+  if /opt/scripts/comfy_profiles.py "${command[@]}" 2>&1 | tee "$log"; then
+    echo ">> Commande terminée : ${PROFILES_COMMAND}"
+    finish "$ON_SUCCESS"
+  else
+    echo "!! Échec de la commande : ${PROFILES_COMMAND} (voir ci-dessus ou ${log})."
+    finish "$ON_FAILURE"
+  fi
+fi
 log="${MOUNT_POINT}/logs/sync-$(date -u +%Y%m%d-%H%M%S).log"
 echo ">> Synchronisation des profils : ${COMFY_PROFILES} (journal : ${log})"
 # SYNC_ARGS : options de plus pour sync, ex. "--update" ou "--jobs 4".

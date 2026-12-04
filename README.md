@@ -53,6 +53,25 @@ network volume ; un ID inconnu affiche la liste des volumes du compte. Pod CPU :
 Les tokens viennent des secrets RunPod `hf_token`, `civitai_token` et `gdrive_zip_password`
 (ceux de runpod-comfy-blackwell, créés par son `deploy/10-create-or-update-secrets.py`).
 
+### Lister, détailler, désinstaller des profils
+
+```bash
+./profiles.py list                                   # profils, taille, état sur le volume
+./profiles.py show "minimax-h3-all[int8]"            # contenu et ce qui est déjà installé
+./profiles.py uninstall "krea2-turbo[int8]" --dry-run  # ce qui serait supprimé
+./profiles.py uninstall "krea2-turbo[int8]"          # supprime (confirmation, ou --yes)
+./profiles.py orphans                                # installé par le gestionnaire, plus déclaré
+```
+
+Le fichier de profils et le manifeste sont sur le volume : la commande tourne sur un petit pod
+CPU (`cpu3c` × 2, 10 Go, ~0,06 $/h, `PROFILES_VCPU`) qui le monte, affiche sa sortie en direct
+puis se supprime, même en cas d'échec (journal : `/runpod-volume/logs/<commande>-*.log`).
+Compter environ une minute avant la sortie. `uninstall` ne supprime que ce que le gestionnaire
+a installé et qu'aucun autre profil installé n'utilise ; un profil de `COMFY_PROFILES` sera
+réinstallé au prochain démarrage du pod ComfyUI. Comme `sync-volume.py`, refuse de démarrer
+si un autre pod de synchronisation tourne (`--force` pour passer outre). Image 1.0.3 minimum
+(`PROFILES_COMMAND`).
+
 ### Template RunPod
 
 ```bash
@@ -82,6 +101,7 @@ simultanés téléchargeraient les mêmes fichiers.
 | `ON_FAILURE` | fin en échec (même valeurs) | `stop` |
 | `HF_HUB_DISABLE_XET` | `1` : Hugging Face en HTTP, sans Xet | — |
 | `HF_XET_HIGH_PERFORMANCE` | `1` : mode haute performance de Xet, gourmand en RAM (sauf réglage enregistré dans le panneau Profils, qui prime) | `0` |
+| `PROFILES_COMMAND` | une autre commande que `sync` : `list`, `show P`, `uninstall P [--dry-run]`, `orphans`, `where` (`COMFY_PROFILES` n'est alors pas obligatoire) | — |
 | `PUBLIC_KEY` | clé SSH (injectée par RunPod) | — |
 
 `stop` et `terminate` passent par l'API RunPod avec `RUNPOD_API_KEY` et `RUNPOD_POD_ID`, injectés
