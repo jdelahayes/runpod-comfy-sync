@@ -3,6 +3,7 @@ RunPod (https://api.runpod.io/v2). Bibliothèque standard uniquement : ni runpod
 à installer (runpodctl 2.x appelle encore rest.runpod.io/v1, qui n'existe plus)."""
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -141,3 +142,83 @@ def pod_env(env, profiles=None, sync_args=None):
         "CIVITAI_TOKEN": "{{ RUNPOD_SECRET_civitai_token }}",
         "GDRIVE_ZIP_PASSWORD": "{{ RUNPOD_SECRET_gdrive_zip_password }}",
     }
+
+
+def find_pod(env, pod_id=None):
+    """Le pod demandé, sinon le plus récent nommé SYNC_POD_NAME. None s'il n'existe pas."""
+    if pod_id:
+        try:
+            return api(env, "GET", f"/pods/{pod_id}", check=False)
+        except ApiError as e:
+            if e.status == 404:
+                return None
+            sys.exit(f"!! API RunPod : pod {pod_id} : {e}")
+    name = env.get("SYNC_POD_NAME", "comfy-volume-sync")
+    pods = [p for p in (api(env, "GET", "/pods") or {}).get("pods") or [] if p.get("name") == name]
+    return max(pods, key=lambda p: p.get("createdAt") or "", default=None)
+
+
+def follow(env, pod_id):
+    """Affiche en direct les logs du conteneur du pod (API v2, Server-Sent Events) jusqu'à sa fin :
+    supprimé (synchro réussie, ON_SUCCESS=terminate) ou arrêté. Reprend après une coupure sans
+    répéter de ligne (Last-Event-ID). Ctrl+C arrête le suivi, pas le pod."""
+    tty = sys.stdout.isatty()
+    last_id = None
+    outcome = None
+    print(f">> Suivi des logs du pod {pod_id} (Ctrl+C : arrête le suivi, pas le pod)", flush=True)
+    try:
+        while True:
+            pod = find_pod(env, pod_id)
+            status = pod.get("status") if pod else None
+            if status is None or status in ("EXITED", "TERMINATED", "ERROR"):
+                break
+            if status != "RUNNING":  # image en cours de téléchargement : pas encore de logs
+                time.sleep(5)
+                continue
+            headers = {"Authorization": f"Bearer {env.require('RUNPOD_API_KEY')}",
+                       "Accept": "text/event-stream", "User-Agent": "runpod-comfy-sync-deploy"}
+            if last_id:
+                headers["Last-Event-ID"] = last_id
+            query = "" if last_id else "&tail=5000"
+            req = urllib.request.Request(f"{API}/pods/{pod_id}/logs?source=container{query}",
+                                         headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    for raw in resp:
+                        line = raw.decode(errors="replace").rstrip("\n")
+                        if line.startswith("id:"):
+                            last_id = line[3:].strip()
+                        elif line.startswith("data:"):
+                            try:
+                                text = json.loads(line[5:]).get("line", "")
+                            except json.JSONDecodeError:
+                                continue
+                            # Barre de progression : mises à jour séparées par \r. Dans un
+                            # terminal, elles se superposent ; sinon, seule la dernière compte.
+                            if not tty:
+                                text = [p for p in text.split("\r") if p.strip()][-1:] or [""]
+                                text = text[0]
+                            print(text, flush=True)
+                            if ">> Volume à jour" in text:
+                                outcome = "success"
+                            elif "!! Synchronisation incomplète" in text:
+                                outcome = "failure"
+                            if "laissé allumé" in text:  # ON_*=idle, ou arrêt impossible
+                                raise StopIteration
+            except (urllib.error.URLError, OSError):
+                pass  # coupure, ou pod supprimé pendant le flux : on regarde son statut
+            time.sleep(2)
+    except StopIteration:
+        print(f">> Pod {pod_id} laissé allumé : pense à le supprimer.")
+        return outcome
+    except KeyboardInterrupt:
+        print(f"\n>> Suivi arrêté ; le pod {pod_id} continue.")
+        return None
+    pod = find_pod(env, pod_id)
+    if pod is None:
+        print(f">> Pod {pod_id} supprimé" + (" : synchro réussie." if outcome != "failure" else "."))
+    else:
+        print(f">> Pod {pod_id} : {pod.get('status')}"
+              + (" (synchro incomplète, journal sur le volume : /runpod-volume/logs/)"
+                 if outcome == "failure" else ""))
+    return outcome

@@ -38,6 +38,8 @@ cd deploy
 cp env.example .env   # puis RUNPOD_API_KEY, SYNC_VOLUME_ID, COMFY_PROFILES
 ./sync-volume.py
 ./sync-volume.py --dry-run                         # requête affichée, pod non créé
+./sync-volume.py --follow                          # puis logs du pod en direct, jusqu'à sa fin
+./follow-sync.py [POD_ID]                         # suivre un pod déjà lancé (défaut : le dernier)
 ./sync-volume.py "minimax-h3-all[int8]"            # autres profils que COMFY_PROFILES
 ./sync-volume.py --env ../../runpod-comfy-blackwell/deploy/.env   # même .env que le pod GPU
 ```
@@ -84,6 +86,10 @@ simultanés téléchargeraient les mêmes fichiers.
 
 `stop` et `terminate` passent par l'API RunPod avec `RUNPOD_API_KEY` et `RUNPOD_POD_ID`, injectés
 par RunPod dans chaque pod. Un pod arrêté garde son disque, facturé ; un pod supprimé, plus rien.
+
+`follow-sync.py` (et `--follow`) lit le flux de logs de l'API RunPod, sans SSH : il reprend après
+une coupure, s'arrête quand le pod est supprimé ou arrêté, et sort en erreur (code 1) si la
+synchro est incomplète. Ctrl+C arrête le suivi, pas le pod.
 
 Sur le pod (SSH), pour suivre ou relancer à la main :
 

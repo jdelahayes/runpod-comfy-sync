@@ -3,7 +3,7 @@
 s'arrête ou se supprime tout seul (ON_SUCCESS, ON_FAILURE).
 
 Usage :
-  ./sync-volume.py [PROFIL[,PROFIL...]] [--env FICHIER] [--update] [--dry-run]
+  ./sync-volume.py [PROFIL[,PROFIL...]] [--env FICHIER] [--update] [--follow] [--dry-run]
 
 Sans profil en argument : COMFY_PROFILES du fichier d'environnement. --env : un autre fichier
 que deploy/.env, par exemple celui de runpod-comfy-blackwell (mêmes noms de variables).
@@ -41,6 +41,8 @@ def main():
     parser.add_argument("--env", default=lib.DEFAULT_ENV_FILE, help="fichier d'environnement")
     parser.add_argument("--update", action="store_true",
                         help="met aussi à jour ce qui a changé à la source (sync --update)")
+    parser.add_argument("--follow", action="store_true",
+                        help="affiche ensuite les logs du pod en direct, jusqu'à sa fin (comme follow-sync.py)")
     parser.add_argument("--dry-run", action="store_true", help="affiche la requête sans créer le pod")
     args = parser.parse_args()
 
@@ -82,10 +84,12 @@ def main():
     pod = lib.api(env, "POST", "/pods", body) or {}
     pod_id = pod.get("id", "?")
     print(f">> Pod {pod_id} créé ({pod.get('dataCenterId') or 'datacenter choisi par RunPod'}).")
-    print("   Suivi : onglet Logs du pod dans la console RunPod, ou SSH.")
-    print("   Journal complet sur le volume : /runpod-volume/logs/sync-*.log")
     print(f"   En fin de synchro : {variables['ON_SUCCESS']} si tout est installé, "
-          f"{variables['ON_FAILURE']} sinon.")
+          f"{variables['ON_FAILURE']} sinon. Journal sur le volume : /runpod-volume/logs/sync-*.log")
+    if args.follow:
+        sys.exit(1 if lib.follow(env, pod_id) == "failure" else 0)
+    print(f"   Suivi : ./follow-sync.py {pod_id}" + (f" --env {args.env}" if str(args.env) != str(lib.DEFAULT_ENV_FILE) else "")
+          + ", ou l'onglet Logs du pod dans la console RunPod.")
 
 
 if __name__ == "__main__":
